@@ -1,0 +1,65 @@
+name: MinerU fork CI
+
+# 上游仓库（opendatalab/MinerU）走自己的 cli.yml / python-package.yml，
+# 本 workflow 只服务 fork（dolfly/MinerU）集成分支 `main` 的自有改动，
+# 对上游保持 no-op（R-G2 owner 门控），不修改上游既有 workflow。
+on:
+  push:
+    branches: [main]
+    tags: ["mineru-*-fix.*"] # 自有 tag 形态（R-G5）：mineru-<上游版本>-fix.<N>
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mineru-fork-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  lint:
+    # R-G2：在 upstream 仓库里 no-op，不改上游既有 workflow 行为。
+    if: github.repository != 'opendatalab/MinerU'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install lightweight check tools
+        run: python -m pip install --quiet "ruff==0.14.2" pytest
+      - name: Check syntax and undefined names
+        run: |
+          python -m compileall -q scripts tests
+          ruff check --select E9,F63,F7,F82 scripts tests/unittest/test_docparse.py
+      - name: Check formatting of new integration files
+        run: ruff format --check scripts/docparse.py tests/unittest/test_docparse.py
+
+  unit:
+    if: github.repository != 'opendatalab/MinerU'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pytest
+        run: python -m pip install --quiet pytest
+      - name: Run routing/anchor unit tests (no model deps)
+        run: |
+          # 隔离运行：跳过 tests/ 下需要完整 mineru 依赖的 conftest 自动夹具，
+          # 只测 scripts/docparse.py 的纯逻辑（分档路由 + locator 证据锚）。
+          mkdir -p build/selfcheck
+          cp tests/unittest/test_docparse.py build/selfcheck/
+          python -m pytest -o addopts='' -q build/selfcheck/test_docparse.py
