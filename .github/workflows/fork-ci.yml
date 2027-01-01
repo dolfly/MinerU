@@ -39,9 +39,9 @@ jobs:
       - name: Check syntax and undefined names
         run: |
           python -m compileall -q scripts tests
-          ruff check --select E9,F63,F7,F82 scripts tests/unittest/test_docparse.py
+          ruff check --select E9,F63,F7,F82 scripts tests/unittest/test_docparse.py tests/acceptance/test_do907_acceptance.py
       - name: Check formatting of new integration files
-        run: ruff format --check scripts/docparse.py tests/unittest/test_docparse.py
+        run: ruff format --check scripts/docparse.py tests/unittest/test_docparse.py tests/acceptance/test_do907_acceptance.py
 
   unit:
     if: github.repository != 'opendatalab/MinerU'
@@ -60,6 +60,8 @@ jobs:
         run: |
           # 隔离运行：跳过 tests/ 下需要完整 mineru 依赖的 conftest 自动夹具，
           # 只测 scripts/docparse.py 的纯逻辑（分档路由 + locator 证据锚）。
+          # tests/acceptance/test_do907_acceptance.py 为 DO-907 验收测试（TO 独立编写，
+          # CLI 契约层：parse 命令下发/退出码透传、证据锚 JSON 契约、无第三方云守卫）。
           mkdir -p build/selfcheck
-          cp tests/unittest/test_docparse.py build/selfcheck/
-          python -m pytest -o addopts='' -q build/selfcheck/test_docparse.py
+          cp tests/unittest/test_docparse.py tests/acceptance/test_do907_acceptance.py build/selfcheck/
+          python -m pytest -o addopts='' -q build/selfcheck/
