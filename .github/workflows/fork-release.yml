@@ -1,0 +1,111 @@
+name: MinerU fork release
+
+# fork（dolfly/MinerU）自有版本发布流水线。
+#
+# - 触发：自有 tag 形态 `mineru-<上游版本>-fix.<N>`（R-G5），如 `mineru-4.5.8-fix.1`；
+#   不认上游 `*released` 形态，不触发镜像 tag / 浮动 tag。
+# - 产物：build `mineru` 核心 wheel + sdist（自有层 `scripts/docparse.py` 随仓发布，
+#   不进 wheel），挂到 GitHub Release 资产（R-A2：只认 CI 产物，禁源码构建/手工打包）。
+# - 对上游 opendatalab/MinerU 全程 no-op（R-G2 owner 门控），不改上游 python-package.yml。
+# - PyPI / ghcr 发布按 dolfly 定的目标 + 凭据 opt-in（见 docs/FORKING.md 第 5 项），
+#   凭据只走 GitHub secrets（BAN-1 R1，不入仓/不入卡）。
+
+on:
+  push:
+    tags: ["mineru-*-fix.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # 建 GitHub Release
+
+concurrency:
+  group: mineru-fork-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  build:
+    # R-G2：在 upstream 仓库里 no-op，不改上游既有 workflow 行为。
+    if: github.repository != 'opendatalab/MinerU'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify fork release tag form (R-G5)
+        id: tag
+        run: |
+          case "$RELEASE_TAG" in
+            mineru-*-fix.[0-9]*) ;;
+            *) echo "::error::fork release tag must be 'mineru-<upstream>-fix.<N>', got '$RELEASE_TAG'"; exit 1 ;;
+          esac
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Install build tools
+        run: python -m pip install --quiet build twine
+
+      - name: Build wheel + sdist
+        run: python -m build
+
+      - name: Check wheel metadata
+        run: python -m twine check --strict dist/*
+
+      - name: Upload wheel + sdist
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    # 只在 fork 的 tag push 上建 GitHub Release；这是无第三方凭据的默认发布形态。
+    needs: build
+    if: github.repository != 'opendatalab/MinerU' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      - name: Create GitHub Release + attach assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  publish-pypi:
+    # opt-in：dolfly 定发布目标（自建 PyPI 项目 + token）并提供凭据后才实际发布。
+    # 凭据只走 GitHub secrets（BAN-1 R1）；未配 PYPI_TOKEN 时本 job 跳过（no-op）。
+    needs: build
+    if: >-
+      github.repository == 'dolfly/MinerU'
+      && startsWith(github.ref, 'refs/tags/')
+      && secrets.PYPI_TOKEN != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      - name: Publish to PyPI (opt-in)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_TOKEN }}
+          repository-url: ${{ vars.PYPI_INDEX_URL || 'https://upload.pypi.org/legacy/' }}
