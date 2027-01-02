@@ -45,6 +45,10 @@ git checkout master && git merge --ff-only <上游sha>   # 或 merge commit
 - PDF / 图片：论文 / 公式 → `standard`；含表中文批量 → `basic`；默认 → `standard`。
 - 任何 PDF / 图片都不路由到 `flash`（`--force-tier flash` 仅预览）。
 - 证据锚：块级 locator → 页级 locator + `mineru read "<locator>" --json` 回跳；块级不承诺。
+- **standard 档只走 `scripts/docparse.py`**：封装层用 `mineru-kit parse` 本地子进程，不发任何第三方云请求。
+  不要绕过封装直接 `mineru parse --tier standard`——Doclib server 在 `parse_server.local.mode=disabled`
+  时会把 standard 档路由到 `https://mineru.net/api`（无凭据时失败关闭、不外发，但边界不清）。部署口径：
+  启用本地 parse server，或统一约定「standard 档一律经 `scripts/docparse.py`」。
 
 ## R-G6 集成线首建流水线体检（七项）
 
@@ -56,26 +60,29 @@ git checkout master && git merge --ff-only <上游sha>   # 或 merge commit
    `scripts/docparse.py` 单测。
 2. **镜像构建（Dockerfile / buildx）** —— **不适用**。仓库有 `docker/global/Dockerfile` 等，但无镜像发布
    workflow；本阶段按项目口径走 PyPI `mineru` 包，不出镜像。
-3. **release 产物（触发与资产上传）** —— **待补齐**。上游 `python-package.yml` 的 `build` job 会跑（无 owner
-   门控），但 `publish` job 有 `if: github.repository == 'opendatalab/MinerU'`，在 fork 上空跑；fork 侧的
-   发布目标与凭据见第 5 项。
+3. **release 产物（触发与资产上传）** —— **已补齐**。新增 `fork-release.yml`：`mineru-*-fix.*` tag 触发
+   （R-G5），build `mineru` 核心 wheel + sdist 并 `upload-artifact`，再挂 GitHub Release 资产
+   （无第三方凭据的默认发布形态）；对上游全程 no-op（R-G2）。
 4. **触发 ref 认不认自有 tag 形态** —— **已补齐**。上游 `python-package.yml` 只认 `*released`（上游形态
    `mineru-4.5.8-released`），不匹配自有 `mineru-4.5.8-fix.1`；`fork-ci.yml` 显式列出
    `tags: ["mineru-*-fix.*"]`（R-G5）。
-5. **发布目标与凭据在 fork 上是否成立** —— **待补齐（阻塞点）**。上游 `publish` 依赖 PyPI trusted publishing
-   （`environment: pypi`）+ `secrets.RELEASE_TOKEN`，在 fork 上均不存在。需 dolfly 定 fork 侧发布目标
-   （自建 PyPI 项目 + token，或改发 `ghcr.io/dolfly/mineru`）并提供凭据。本卡不发布，不阻塞本卡交付。
+5. **发布目标与凭据在 fork 上是否成立** —— **部分待定（需 dolfly 裁决）**。上游 `publish` 依赖 PyPI trusted
+   publishing（`environment: pypi`）+ `secrets.RELEASE_TOKEN`，在 fork 上均不存在。`fork-release.yml` 已把
+   **GitHub Release 资产（wheel+sdist）作为无凭据默认发布形态**落地；`publish-pypi` job 为 opt-in
+   （`secrets.PYPI_TOKEN` 未配则 no-op）。是否另发 PyPI（自建项目 + token）或 ghcr 镜像仍需 dolfly 定目标与凭据
+   （L3 对外发布 + R1 凭据只走 secrets）。
 6. **架构是否与部署机一致** —— **不适用**。PyPI 纯 Python 包无架构概念；若后续出镜像，按 L2
    `linux/amd64`（= 部署机）单架构构建（R-G4）。
 7. **有无浮动 tag 覆盖上游语义 / 上游 workflow 是否空跑** —— **已补齐**。上游无浮动 tag；上游
    `cli.yml`/`python-package.yml` 已带 owner 门控（符合 R-G2，不会误跑），正因如此 fork 上此前无任何实际
    执行的 CI，`fork-ci.yml` 补上实际执行的 lint + 单测。
 
-## 发布步骤（四步，待第 5 项凭据到位后启用）
+## 发布步骤（fork-release.yml；PyPI 凭据到位后另启用 publish-pypi）
 
 1. `git tag mineru-4.5.8-fix.1`（或后续递增 N）并推送 tag。
-2. CI 跑 `fork-ci.yml`（`mineru-*-fix.*` 触发）+ 发布 workflow（待补齐）。
-3. 核对产物：PyPI 包 / ghcr.io 镜像的 tag 与 digest 唯一（R-A1/R-A3）。
+2. CI 跑 `fork-ci.yml`（lint + 单测）+ `fork-release.yml`（build wheel+sdist → GitHub Release 资产）。
+3. 核对产物：GitHub Release 挂 `mineru-4.5.8-*.whl` + sdist，tag `mineru-4.5.8-fix.1` 唯一（R-A1/R-A3）；
+   若启用 PyPI，另核对该索引上的包版本与 digest。
 4. 回滚点：上一稳定 tag `mineru-4.5.8-fix.(N-1)` + 对应 commit，回滚即改引旧 tag（R-E2）。
 
 ## 本地自测命令
